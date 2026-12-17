@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>underTheSkin</AssemblyName>
+    <RootNamespace>UnderTheSkin</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Self-contained: the per-user .NET install isn't registered machine-wide, so the exe carries its runtime. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <!-- WebView2 ships a WPF assembly that drags in an older WindowsBase; WinForms never loads it. -->
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <EmbeddedResource Include="Assets\models\u2netp.onnx" LogicalName="u2netp.onnx" />
+    <EmbeddedResource Include="Assets\player.html" LogicalName="player.html" />
+    <EmbeddedResource Include="Assets\frames.html" LogicalName="frames.html" />
+    <EmbeddedResource Include="Assets\clock.js" LogicalName="clock.js" />
+    <EmbeddedResource Include="Assets\ui\*.*" LogicalName="ui/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\fonts\*.woff2" LogicalName="fonts/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- ONNX Runtime also publishes C++ link libraries (22 MB) that only a C++ build would use. -->
+  <Target Name="DropLinkLibraries" AfterTargets="Publish">
+    <ItemGroup>
+      <LinkLibrary Include="$(PublishDir)onnxruntime*.lib" />
+    </ItemGroup>
+    <Delete Files="@(LinkLibrary)" />
+  </Target>
+
+</Project>

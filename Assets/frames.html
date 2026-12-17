@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+</head>
+<body>
+<script>
+  // Hands the host a few still frames of a video, for its depth cut-out. This runs in a hidden WebView2, so any video
+  // that plays as a wallpaper can be read, with no decoder of our own. Frames arrive as {frame, count, data: JPEG data
+  // URL}, then {done, width, height}; {failed} says it can't be done.
+  const query = new URLSearchParams(location.search);
+  const post = (message) => window.chrome.webview.postMessage(message);
+
+  (async () => {
+    const count = Math.max(1, +query.get('n') || 1), edge = +query.get('edge') || 1280;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'auto';
+    const until = (name) => new Promise((resolve, reject) => {
+      video.addEventListener(name, resolve, { once: true });
+      video.addEventListener('error', () => reject(new Error('The video could not be decoded.')), { once: true });
+    });
+    const ready = until('loadeddata');
+    video.src = '/' + (query.get('src') || '').split('/').map(encodeURIComponent).join('/');
+    await ready;
+
+    const length = video.duration;
+    if (!isFinite(length) || length <= 0 || !video.videoWidth) throw new Error('The video has no known length.');
+    const scale = Math.min(1, edge / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const context = canvas.getContext('2d');
+
+    for (let k = 0; k < count; k++) {
+      // Evenly spread, and never the very first or last frame, which are often a fade.
+      const moved = until('seeked');
+      video.currentTime = length * (k + 0.5) / count;
+      await moved;
+      // The picture for the new moment can trail the event by a frame; a hidden page never gets the callback, so don't wait long.
+      await Promise.race([new Promise((resolve) => video.requestVideoFrameCallback?.(resolve)), new Promise((resolve) => setTimeout(resolve, 120))]);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      post({ frame: k, count, data: canvas.toDataURL('image/jpeg', 0.93) });
+    }
+    post({ done: true, width: video.videoWidth, height: video.videoHeight });
+  })().catch((e) => post({ failed: String(e?.message || e) }));
+</script>
+</body>
+</html>

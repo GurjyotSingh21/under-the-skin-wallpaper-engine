@@ -1,0 +1,107 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #media { position: fixed; inset: 0; width: 100%; height: 100%; display: block; user-select: none; opacity: 0; transition: opacity .8s ease; }
+  #media.ready { opacity: 1; }
+  /* Depth: the subject again, in front of the clock (which sits one z-index below). */
+  #cut { position: fixed; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .8s ease; z-index: 2147483647; pointer-events: none; }
+  #cut.ready { opacity: 1; }
+</style>
+</head>
+<body>
+<script>
+  const query = new URLSearchParams(location.search);
+  const kind = query.get('kind');
+  const src = query.get('src') || '';
+  const fits = { cover: 'cover', contain: 'contain', stretch: 'fill', center: 'none' };
+
+  const report = (error) => window.chrome?.webview?.postMessage({ error });
+
+  const media = document.createElement(kind === 'video' ? 'video' : 'img');
+  media.id = 'media';
+  media.style.objectFit = fits[query.get('fit')] || 'cover';
+  media.draggable = false;
+
+  if (kind === 'video') {
+    Object.assign(media, { autoplay: true, loop: true, playsInline: true, disablePictureInPicture: true });
+  }
+
+  // Fade in once there's something to show, so slideshow changes don't flash.
+  media.addEventListener(kind === 'video' ? 'loadeddata' : 'load', () => media.classList.add('ready'));
+  media.onerror = () => report('Could not load "' + src + '" (unsupported format or codec?)');
+  media.src = '/' + src.split('/').map(encodeURIComponent).join('/');
+  document.body.appendChild(media);
+
+  const cutUrl = query.get('cut') && '/' + query.get('cut').split('/').map(encodeURIComponent).join('/');
+  if (cutUrl && kind === 'video') {
+    // Depth for a video: the subject has to stay the moving picture, so nothing is drawn over the clock. The clock is
+    // hidden where the subject is instead, which looks the same and can't drift out of step with the video. The clock
+    // (clock.js) takes its mask from these properties; "exclude" turns the subject's shape into its opposite.
+    const root = document.documentElement.style;
+    root.setProperty('--uts-mask', 'linear-gradient(transparent, transparent)'); // no clock in front of the subject while the cut-out loads
+    const shape = new Image();
+    shape.src = cutUrl;
+    const sized = new Promise((resolve) => media.readyState >= 1 ? resolve() : media.addEventListener('loadedmetadata', resolve, { once: true }));
+    Promise.all([shape.decode(), sized]).then(() => {
+      // The same place and size as the video under each way of fitting it; unscaled means the video's own pixels.
+      const size = { cover: 'cover', contain: 'contain', stretch: '100% 100%' }[query.get('fit') || 'cover'] || `${media.videoWidth}px ${media.videoHeight}px`;
+      root.setProperty('--uts-mask-size', `auto, ${size}`);
+      root.setProperty('--uts-mask', `linear-gradient(#000, #000), url("${new URL(cutUrl, location.href).href}")`);
+    }).catch(() => root.removeProperty('--uts-mask')); // the clock simply stays in front
+  }
+  if (cutUrl && kind !== 'video') {
+    const cut = document.createElement('img');
+    cut.id = 'cut';
+    cut.draggable = false;
+    cut.style.objectFit = media.style.objectFit;
+    cut.src = cutUrl;
+    const loaded = (img) => new Promise((resolve, reject) => img.complete && img.naturalWidth ? resolve()
+      : (img.addEventListener('load', resolve, { once: true }), img.addEventListener('error', reject, { once: true })));
+    Promise.all([loaded(media), loaded(cut)]).then(() => {
+      // Unscaled pictures must line up even when the cut-out was saved smaller than the original.
+      if (query.get('fit') === 'center') {
+        const [w, h] = [media.naturalWidth, media.naturalHeight];
+        Object.assign(cut.style, { objectFit: 'fill', inset: 'auto', width: w + 'px', height: h + 'px',
+          left: `calc(50% - ${w / 2}px)`, top: `calc(50% - ${h / 2}px)` });
+      }
+      cut.classList.add('ready');
+    }).catch(() => cut.remove()); // the clock simply stays in front
+    document.body.appendChild(cut);
+  }
+
+  let held = false;
+  if (kind === 'video') {
+    media.play().catch(e => { if (!held) report('Playback failed: ' + e.message); });
+  }
+
+  window.chrome?.webview?.addEventListener('message', (e) => {
+    if (kind === 'video' && typeof e.data?.held === 'boolean' && e.data.held !== held) {
+      held = e.data.held;
+      // Wait for a frame, so holding a video that is still loading doesn't leave it black.
+      if (!held) media.play().catch(() => {});
+      else if (media.readyState >= 2) media.pause();
+      else media.addEventListener('loadeddata', () => held && media.pause(), { once: true });
+    }
+    // An animated picture can't be paused, so a still of it stands in.
+    if (kind === 'image' && /\.gif$/i.test(src) && typeof e.data?.held === 'boolean' && e.data.held !== held) {
+      held = e.data.held;
+      const still = () => {
+        if (!held) return;
+        const canvas = Object.assign(document.createElement('canvas'), { id: 'still', width: media.naturalWidth, height: media.naturalHeight });
+        canvas.style.cssText = `position:fixed;inset:0;width:100%;height:100%;object-fit:${media.style.objectFit}`;
+        canvas.getContext('2d').drawImage(media, 0, 0);
+        media.after(canvas);
+        media.style.display = 'none';
+      };
+      document.getElementById('still')?.remove();
+      media.style.display = '';
+      if (media.complete && media.naturalWidth) still(); else media.addEventListener('load', still, { once: true });
+    }
+    if (kind === 'video' && typeof e.data?.volume === 'number') media.volume = e.data.volume;
+  });
+</script>
+</body>
+</html>
